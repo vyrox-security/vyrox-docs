@@ -17,9 +17,9 @@ and the residual risks we have accepted.
 
    EDR vendors  ──── webhooks ────────▶  ingestion   ────▶  Redis
                                               │
-                                              └────────▶  SQLite
+                                              └────────▶  Postgres
                                                               ▲
-   Discord  ──── interactions ──────────▶  bot   ────────────┘
+   Operators ─── HTTPS + Supabase JWT ──▶  console API ───────┘
                                               │
                                               └──── HMAC-signed ──▶  Rust proxy
                                                                           │
@@ -33,24 +33,26 @@ Boundaries that matter:
 1. EDR vendor → ingestion webhook. The vendor is honest, the network
    between them and us is not. Mitigations: HMAC-SHA256 or bearer
    token per route, per-tenant secrets stored in `tenant_credentials`.
-2. Discord → bot `/interactions`. Discord is honest, anyone with the
-   bot URL is not. Mitigations: Ed25519 signature verification with
-   the application public key.
-3. Worker → bot `/webhook`. The worker is honest, anyone on the same
-   network as the bot is not. Mitigations: HMAC-SHA256 over
-   deterministic-JSON body using the shared `VYROX_HMAC_SECRET`.
-4. Bot → Rust proxy. Same model. Mitigations: HMAC-SHA256 plus a
-   thirty second replay window plus per-request-ID nonce dedup.
-5. Customer → bot slash commands. Customer-side users are not all
-   equal. Mitigations: Discord-side RBAC via role IDs; the bot rejects
-   approval clicks from users without the configured admin role.
+2. Operator → console API. The console is the only place a human can
+   approve containment. Operators are not all equal. Mitigations: a
+   Supabase JWT verified on every request, a role from the operator's
+   profile (`super_admin`, `org_admin`, `analyst`), and the
+   `assert_tenant_allowed` check on every tenant-scoped route.
+3. Console API → Rust proxy. The console API is honest, anyone on the
+   same network as the proxy is not. Mitigations: HMAC-SHA256 over a
+   deterministic-JSON body, plus a thirty second replay window plus
+   per-request-ID nonce dedup.
+4. Worker → Slack and email. Outbound only. A notification tells an
+   operator a decision is waiting and points back to the console. It
+   carries no approve action, so nothing in a message can trigger
+   containment.
 
 ## Assets
 
 ### A1: Customer audit log
 
 The append-only JSONL audit log per tenant. Contains a record of every
-alert triaged, every Discord approval click, every proxy execution,
+alert triaged, every console approval, every proxy execution,
 every action result. The log is the authoritative incident-response
 artifact and the SOC 2 evidence sample.
 
@@ -69,7 +71,7 @@ every Python-to-Python and Python-to-Rust call.
 |---|---|---|
 | Recover the secret from a timing channel during HMAC compare | `hmac.compare_digest` in Python, `subtle::ConstantTimeEq` in Rust. Both run in time proportional to MAC length, not to where the first byte mismatches. Locked by tests in `tests/test_crypto.py` and `vyrox-proxy/src/hmac.rs::tests`. | An attacker who can co-locate on the same CPU might measure cache timing in theory. Not feasible against an HMAC compare in practice. |
 | Leak the secret in logs or error responses | Settings module never logs the secret. HMAC failures return a generic 401 with detail "invalid signature". The Rust proxy uses `tracing` with the secret field marked private. | Misconfigured external log aggregator could capture an env dump. Mitigate at the deployment layer. |
-| Use the same secret to forge a request after a key rotation | A rotation invalidates all signed requests immediately. The bot regenerates the request ID on every retry, so any cached old-secret payload becomes useless after the rotation. | Operator must coordinate rotation between the worker, bot, and proxy. Documented in the runbook. |
+| Use the same secret to forge a request after a key rotation | A rotation invalidates all signed requests immediately. The approval service regenerates the request ID on every retry, so any cached old-secret payload becomes useless after the rotation. | Operator must coordinate rotation between the worker, console API, and proxy. Documented in the runbook. |
 
 ### A3: Per-tenant webhook secrets
 
@@ -83,17 +85,17 @@ ships when the encryption module lands.
 | Tenant A spoofs a payload as tenant B | The route resolves the tenant from the payload first, then looks up that tenant's secret. The signature must match the per-tenant secret, not the global one. A wrong-tenant signature fails the HMAC compare. | A misconfigured route that uses the global fallback secret for a tenant who should have their own is detectable in the audit log (the lookup logs at WARN). Tracked as I-8 in the roadmap. |
 | Read another tenant's secret from the DB | All DB queries filter by `tenant_id`. There is no read path that returns all `tenant_credentials` rows. The schema preflight at startup refuses to start the service if the table is missing the `tenant_id` column. | A direct SQL session has access to everything. Restrict shell access. |
 
-### A4: Discord application token
+### A4: Operator console session
 
-`DISCORD_BOT_TOKEN` lets the bot post messages, fetch member rosters,
-and react to interactions. A compromised token lets an attacker delete
-the bot, post arbitrary messages, or impersonate the bot inside
-customer servers.
+Operators sign in through Supabase Auth. The console API verifies the
+token on every request and resolves it to a profile with a role and a
+tenant allow-list. A stolen session lets an attacker act as that
+operator, including approving containment on that operator's tenants.
 
 | Threat | Mitigation | Residual |
 |---|---|---|
-| Token leaked via env dump | Token is not logged. Settings module masks the value in `__repr__`. Production deployments use a secret manager rather than .env files on disk. | Misconfigured CI could leak the token in a build log. Use the secret-injection feature of the CI provider, not echo. |
-| Attacker uses the token to forge an interaction reply | Outbound calls to Discord use the token. Inbound interactions are verified against the application public key (Ed25519). A leaked token does not let an attacker forge interactions back to us, only push messages out as the bot. | Cannot prevent an attacker from impersonating the bot in customer servers until we detect and rotate the token. Rotation runbook ships before customer #5. |
+| Forge or tamper with a session token | Supabase tokens are ES256, verified against the project JWKS with the algorithm pinned. `exp`, `sub` and `aud` are required. Any failure returns a generic 401. An unconfigured deploy returns 503 rather than serving an open console. A valid token whose user has no profile, or an unknown role, gets 403. | A stolen, unexpired token works until it expires or the session is revoked in Supabase. |
+| Reach another tenant's alerts (IDOR) | `assert_tenant_allowed` runs before any query on a tenant-scoped route. `super_admin` is platform-wide, `org_admin` is limited to its org's tenants, `analyst` to its allow-list. A tenant that does not exist gets the same 403, so there is no existence leak. | A `super_admin` session reaches every tenant. That role stays with the founders. |
 
 ### A5: Containment proxy ability to call EDR vendors
 
@@ -119,27 +121,26 @@ control. Some customers will require an opt-out.
 | LLM provider logs payloads and is compromised | Tenants can opt out of LLM triage at the contract level. With LLM disabled, the worker returns MEDIUM/0.5 from `worker.llm._conservative_fallback` on the ambiguous middle band. Heuristics still handle the high and low confidence ends. | Cannot prevent the provider from seeing data when LLM is enabled. Documented in the pilot agreement. |
 | LLM prompt-injection attack from inside a malicious file path | The prompt is a fixed template; vendor data only appears in the value slots. The response goes through Pydantic validation before any field is used. A response that does not match the schema falls back to MEDIUM/0.5 and writes a `llm_call_parse_error` audit event. | A model that returns a perfectly-formed but wrong verdict still passes validation. Mitigate with heuristics overrides for known false-positive patterns. |
 
-### A7: Discord interaction endpoint
+### A7: Console approval action
 
-The bot's `/interactions` route is publicly reachable on the internet
-because that is the contract with Discord. Anyone who finds the URL
-without the Ed25519 public key can attempt to forge interactions.
-
-| Threat | Mitigation | Residual |
-|---|---|---|
-| Forge an `approve_<alert_id>_<tenant_id>` button click | Every interaction POST carries `X-Signature-Ed25519` and `X-Signature-Timestamp`. The bot verifies the Ed25519 signature against `settings.discord_public_key` before any handler runs. A bad signature returns 401. Locked by `tests/test_p05_blockers.py::test_discord_signature_*`. | The verifier is bypassed when `DISCORD_PUBLIC_KEY` is empty. Local dev only; production refuses to set up Discord without the key. |
-| Replay a captured legitimate interaction | Discord publishes guidance against this and uses a short timestamp window. The Vyrox approval handler also checks `AlertRecord.status` and ignores clicks on alerts that are already executed, executing, or approved. A replayed click on an alert that already fired is a no-op. | A replay of a click on a brand-new alert within a few seconds is theoretically possible if Discord's window is open. The cost is one duplicate audit entry of `approve.duplicate_click_ignored`, not a double execution. |
-
-### A8: Worker `/webhook` from bot
-
-The bot calls the worker's notification surface only when the worker
-calls the bot first, but the bot also receives worker notifications.
-The `/webhook` on the bot was unauthenticated until 2026-05-23 (Fix B
-in the audit). It is now HMAC-protected.
+An Approve in the console is the only thing that sends an
+`ActionRequest` to the proxy. It runs through
+`shared.approval_service`, which writes the audit entry before any
+outbound call.
 
 | Threat | Mitigation | Residual |
 |---|---|---|
-| Anyone with the bot URL posts a fake alert embed into a tenant channel | Worker signs the body with `VYROX_HMAC_SECRET`. Bot verifies before parsing. Locked by `tests/test_discord_bot.py::test_webhook_post_rejects_unsigned`. | Compromise of `VYROX_HMAC_SECRET` lets an attacker do this; same blast radius as the proxy compromise above. |
+| Double-submit or replay an Approve | The approval service checks `AlertRecord.status` and ignores approvals on alerts that are already executed, executing, or approved. A repeated click on an alert that already fired is a no-op. The proxy also dedupes on `request_id`. | The cost of a repeat is one audit entry of `approve.duplicate_click_ignored`, not a double execution. |
+| Approve on a tenant the operator should not reach | The approve route runs `assert_tenant_allowed` before it resolves the alert or calls the approval service. | Any operator with access to the tenant, analysts included, can approve. That is the contract: a human with access to the tenant decides. |
+
+### A8: Slack and email notifications
+
+The worker can send a Slack message or an email when an alert needs a
+decision. Both are notification-only.
+
+| Threat | Mitigation | Residual |
+|---|---|---|
+| Forge or intercept a notification to trigger containment | A notification carries no approve action. It points the operator back to the console, where the session, role, and tenant checks above apply. | A phishing message that imitates a Vyrox notification can point somewhere else. Operators should open the console at its known address. |
 
 ## Out of scope
 
@@ -157,9 +158,9 @@ control surface.
 - Side-channels at the silicon level. Spectre-class attacks, rowhammer,
   power analysis. Out of scope for a security tool that runs on top of
   Linux on commodity cloud hardware.
-- Discord platform availability. We design for the platform being up;
-  the backup notification path (email plus PagerDuty for CRITICAL
-  alerts) handles platform outages.
+- Slack and email availability. Both are notification-only. Every
+  alert waits in the console queue whether or not a notification was
+  delivered.
 
 ## What changed and when
 
@@ -172,6 +173,10 @@ this file. Material changes:
   bot webhook HMAC, proxy audit-export auth, Rust audit chain, Python
   audit chain across boots, real `/onboard` flow, env example sync,
   Redis configuration. All shipped.
+- 2026-12-25: v0.1.0 removed Discord from the code. The console is the
+  only approval surface, so the Discord token, interaction endpoint,
+  and bot webhook assets are gone and the console session and approval
+  action replace them. From v0.1.1 operators work in a desktop app.
 
 The audits themselves are private. The fixes are public and the tests
 that lock them are documented in [`ARCHITECTURE.md`](ARCHITECTURE.md).

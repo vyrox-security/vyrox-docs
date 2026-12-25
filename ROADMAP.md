@@ -95,9 +95,11 @@ proves it. What shipped, in the order it was built:
   input ever executes without a human.
 - **Operational console.** A web interface: cross-tenant work queue,
   decision view with the explainable rationale, per-tenant autonomy
-  controls, evidence export, audit search. Discord is now one of
-  several notifiers (alongside Slack and email) rather than the only
-  surface.
+  controls, evidence export, audit search. With the admin app, it is
+  the only product surface: every containment approval happens here.
+- **Discord removed.** The Discord bot and the Discord notifier are
+  gone from the code. Slack and email stay as notification-only
+  channels that link back to the console.
 - **Glass redesign.** The console, the admin app, and the landing page
   at vyrox.dev were rebuilt in a new glass visual design for this
   release.
@@ -123,14 +125,17 @@ where they landed:
 
 The next release is v0.1.1, and it is the Endpoint Protection
 milestone: Vyrox starts working on the endpoint itself, for clients
-that do not run an EDR. Committed scope:
+that do not run an EDR. It is also where the product moves from the
+web console to a desktop app, which becomes where operators work.
+Committed scope:
 
 - **Wazuh support.** Endpoint telemetry and response through the
   unmodified Wazuh agent. Every response action still goes through
   human approval and the Rust proxy, with an inverse for rollback.
 - **Device registry.** One record per enrolled device, per tenant.
 - **Devices pages** in the console.
-- **Desktop app** wrapping the console.
+- **Desktop app.** Everything an operator does in the web console
+  today moves here.
 - **Vyrox agent.**
 
 v0.1.1 gets its own plan. Items move into "Shipped" here when the code

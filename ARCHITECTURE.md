@@ -33,14 +33,11 @@ If you want the on-disk audit format, see [`AUDIT_CHAIN.md`](AUDIT_CHAIN.md).
                                                                   + Pydantic schema validation
                                                                   + per-tenant daily token budget
                                               4. Persist          (tenant-scoped tables)
-                                              5. Surface          (operational console; optional notifier)
+                                              5. Surface          (operational console; Slack/email notify)
 
                                               Operational console (FastAPI + web apps)
                                               ├─ operator console  (Supabase auth)
                                               ├─ super-admin app   (founder)
-                                              └─ approval flow  ▶ shared.approval_service ▶ Rust proxy
-
-                                              Optional notifier (e.g. Discord bot)
                                               └─ approval flow  ▶ shared.approval_service ▶ Rust proxy
 
                                               Rust proxy
@@ -53,7 +50,7 @@ If you want the on-disk audit format, see [`AUDIT_CHAIN.md`](AUDIT_CHAIN.md).
 
 The services are independent processes. They communicate over HTTP and
 Redis only. There is no shared in-process state across services. The
-worker, the console API, and any optional notifier share one database; the
+worker and the console API share one database; the
 production deployment is Postgres, addressed by `DATABASE_URL`, with the
 console API in front.
 
@@ -62,9 +59,8 @@ console API in front.
 | Component | Language | Process | What it owns |
 |---|---|---|---|
 | Ingestion | Python, FastAPI | `uvicorn ingestion.main:app` | Webhook auth, vendor payload normalisation, Redis enqueue |
-| Worker | Python, asyncio | `python -m worker.main` | Triage pipeline, persistence, surfacing alerts |
+| Worker | Python, asyncio | `python -m worker.main` | Triage pipeline, persistence, surfacing alerts, Slack and email notifications (notify only, they link to the console) |
 | Console API | Python, FastAPI | `uvicorn console.main:app` | The product surface: operator + super-admin endpoints, approval flow via `shared.approval_service` |
-| Optional notifier | Python, FastAPI | `uvicorn discord_bot.main:app` | Retired surface kept as a notifier; approval flow via the same `shared.approval_service` |
 | Containment proxy | Rust, Axum | `vyrox-proxy` | HMAC verify, replay window, nonce dedup, audit, EDR API call |
 | Heuristics engine | Python | imported by the worker | Pattern matching, Noisy OR aggregation |
 
@@ -129,7 +125,7 @@ returns `f"sha256={hex_digest}"`. The Rust verifier strips the
 `tests/test_p0_regressions.py::test_hmac_python_sign_uses_sha256_prefix`.
 
 For requests carrying JSON bodies that travel between Vyrox services
-(the worker calling the bot, the bot calling the proxy), the body is
+(the console API's approval path calling the proxy), the body is
 serialised with `separators=(",", ":")` and `sort_keys=True`. Without
 that pinning, Python's default `json.dumps` and Rust's `serde_json`
 disagree on whitespace and key order, which produces a different MAC
@@ -142,15 +138,13 @@ cannot trigger a containment action. The worker cannot trigger a
 containment action.
 
 The only code path that calls the Rust proxy is
-`shared.approval_service`, reached after a human approves. Both surfaces
-go through it: the operational console (an operator clicks Approve in the
-web app, authenticated by a Supabase session) and the optional notifier
-(a Discord button click, verified end to end with Ed25519). Whichever
-surface is used, `approval_service` writes the audit entry, signs an
-`ActionRequest` with the shared HMAC secret, and only then calls the
-proxy, which verifies that signature before doing anything else. The
-console and the notifier share this path byte for byte, so the approval
-contract is identical no matter where the click came from.
+`shared.approval_service`, reached after a human approves in the
+operational console (an operator clicks Approve in the web app,
+authenticated by a Supabase session). The console is the only place an
+approval can come from. Slack and email notifications carry a link to the
+console, not an approve action. `approval_service` writes the audit entry,
+signs an `ActionRequest` with the shared HMAC secret, and only then calls
+the proxy, which verifies that signature before doing anything else.
 
 The static invariant is enforced by a test:
 `tests/test_p0_regressions.py::test_worker_triage_never_invokes_proxy`
@@ -209,7 +203,6 @@ in business logic.
 | Redis queue | Key namespace: `vyrox:alerts:{tenant_id}` |
 | Database tables | Every row carries `tenant_id`; queries filter on it |
 | Console API | Every route runs `assert_tenant_allowed` before any query |
-| Optional notifier (Discord) | `DiscordGuild.tenant_id` maps a Discord server to a tenant |
 | Webhook secrets | Looked up per tenant in `tenant_credentials.webhook_secret_encrypted` |
 | Audit log | Each entry carries `tenant_id`; export endpoints filter server-side |
 | Token budget | Daily ledger keyed on `tenant_id` and date |
@@ -222,13 +215,6 @@ signature. A payload that authenticates with the wrong tenant's secret
 fails the HMAC check and returns 401. A payload with no identifier
 returns 400. There is no path where an unmatched payload lands on a
 shared queue.
-
-Cross-tenant access from inside the Discord bot is blocked by
-`discord_bot/main.py:312`. The `custom_id` of every approval button
-embeds the alert's tenant ID. Before calling the approval handler, the
-bot checks that the alert tenant matches the Discord guild's tenant.
-A mismatch returns "This action is not valid for this server" without
-contacting the proxy.
 
 ## Two-stage triage
 
@@ -279,12 +265,10 @@ environment variables (`LLM_PRIMARY_MODEL`, `LLM_FALLBACK_MODEL_1`,
 ## Approval flow
 
 ```
-   Human clicks Approve
-   ├─ operator console (Supabase session)         the product surface
-   └─ optional notifier, e.g. Discord button      Ed25519 verified
+   Human clicks Approve in the operator console (Supabase session)
             │
             ▼
-   shared.approval_service.approve_alert     ◀──── one path for both surfaces
+   shared.approval_service.approve_alert     ◀──── the one approval path
             │
             ▼  (approve only)
    AlertRecord lookup by alert_id + tenant_id
@@ -317,7 +301,7 @@ environment variables (`LLM_PRIMARY_MODEL`, `LLM_FALLBACK_MODEL_1`,
 
 The flow's idempotency story has three layers. The approval service
 checks the `AlertRecord.status` before generating a request ID, so a
-double-click (from either surface) returns "already approved". The proxy
+double-click returns "already approved". The proxy
 keeps a per-request-ID nonce
 store with ten minute retention, so a network retry replays the cached
 response instead of calling the EDR twice. The audit entry is written
@@ -339,13 +323,11 @@ know about:
 | `VYROX_HMAC_SECRET` | all | Sixty four hex characters. Signs Python ↔ Python and Python ↔ Rust traffic. |
 | `REDIS_URL` | ingestion, worker | `redis://` or `rediss://` URL. The legacy REST-style Redis variables are still accepted for backward compatibility but new deployments should set this. |
 | `OPENCODE_ZEN_API_KEY` | worker | LLM provider key. Empty falls back to the legacy `OPENROUTER_API_KEY` during the migration window. |
-| `DISCORD_BOT_TOKEN` | bot | Discord application token. |
-| `DISCORD_PUBLIC_KEY` | bot | Application public key for interaction Ed25519 verification. Empty skips verification (local dev only). |
 | `CROWDSTRIKE_WEBHOOK_SECRET` | ingestion | Vendor-default HMAC secret. Per-tenant secrets stored in `tenant_credentials` override this. |
 | `SENTINELONE_WEBHOOK_SECRET` | ingestion | Vendor-default bearer token. |
 | `DEFENDER_WEBHOOK_SECRET` | ingestion | Defender Graph `clientState` value used as bearer. |
 | `AUDIT_LOG_PATH` | all writers | Directory for daily JSONL files. The hash chain depends on this surviving restart. |
-| `VYROX_PROXY_URL` | bot | Base URL of the Rust proxy. |
+| `VYROX_PROXY_URL` | console API | Base URL of the Rust proxy. |
 | `VYROX_PROXY_SECRET` | proxy | Dedicated signing secret for proxy requests; falls back to `VYROX_HMAC_SECRET`. |
 
 ## What is in the private side
@@ -355,7 +337,7 @@ The boundary makes contribution clear.
 
 The private monorepo holds the implementation of the pipeline above.
 File names mirror the layout described here (`ingestion/`, `worker/`,
-`discord_bot/`, `shared/`, `playbook/`, `migrations/`, `tests/`). The
+`console/`, `notify/`, `shared/`, `playbook/`, `migrations/`, `tests/`). The
 Python tests covering the public contracts have public-safe names
 (`test_p0_regressions.py`, `test_p05_blockers.py`). Anyone with access
 can map a private fix to a public contract in seconds.
@@ -376,9 +358,8 @@ What we can commit publicly:
 - The audit log is customer-owned. We do not lose it, we do not modify
   it, and we provide export at any time. The format is the contract,
   not our retention policy.
-- Containment proceeds only after a human approves the action (in the
-  operational console, or via an optional notifier such as the Discord
-  bot). There is no autonomous containment path.
+- Containment proceeds only after a human approves the action in the
+  operational console. There is no autonomous containment path.
 - Webhook authentication failures and proxy signature failures both
   return generic 401 responses. We never tell a caller which part of
   the credential was wrong.
@@ -407,17 +388,18 @@ back to SQLite with WAL mode, which is fine for a single-developer run but
 is not the deploy target. The schema is SQLModel-compatible across both, so
 the only difference is the connection string and the migration runner.
 
-**The operational console is the surface; Discord is a notifier.** The
-product surface is the web operational console: cross-tenant work queue,
-decision view, per-tenant autonomy controls, evidence export, audit
-search. It is two authenticated web apps (the operator console and a
-founder super-admin app) in front of a FastAPI console API, and it is the
-path an operator approves through. Discord is a retired surface, kept only
-as one optional notifier (Slack and email follow) that mirrors the
-decision card. The important property is that whichever surface a human
-clicks Approve in, the action runs through the same
-`shared.approval_service`, so the audit trail and the approval contract do
-not depend on the surface.
+**The web console is the only surface in v0.1.0.** The product surface
+is the web operational console: cross-tenant work queue, decision view,
+per-tenant autonomy controls, evidence export, audit search. It is two
+authenticated web apps (the operator console and a founder super-admin
+app) in front of a FastAPI console API, and it is the only path an
+operator approves through. The Discord bot and the Discord notifier were
+removed from the code in v0.1.0. Slack and email stay as
+notification-only channels that link back to the console. From v0.1.1
+the product moves to a desktop app, which becomes where operators work.
+The important property is that the action always runs through
+`shared.approval_service`, so the audit trail and the approval contract
+do not depend on the surface.
 
 **Two-stage triage.** A pure LLM design is slow, expensive at scale,
 and not auditable without careful prompt engineering. A pure rules

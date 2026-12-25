@@ -49,13 +49,13 @@ In scope across every repository in the Vyrox organisation:
 
 - Authentication bypass on any service. The Rust proxy `/execute` and
   `/audit/export` endpoints, the Python ingestion webhooks, the
-  Discord bot `/interactions` and `/webhook`.
+  console API and the console and admin web apps.
 - Cross-tenant data leakage. Anything that lets a request from tenant
   A read, write, or signal tenant B.
 - Audit log tampering. Anything that breaks the hash chain without
   detection. See [`AUDIT_CHAIN.md`](AUDIT_CHAIN.md) for the format.
-- Containment action execution without a human approval action (in the
-  operational console or via a notifier such as the Discord bot).
+- Containment action execution without a human approval action in the
+  operational console.
 - HMAC verification weaknesses. Timing channels, prefix confusion,
   malleability in the canonical JSON used by Python `↔` Rust signing.
 - Replay attacks within the thirty second window on the proxy.
@@ -70,7 +70,7 @@ Out of scope:
 
 - Findings that require physical access to a customer host.
 - Denial-of-service caused by exhausting public dependencies (rate
-  limits on free LLM tiers, Discord rate limits, Redis quotas). These
+  limits on LLM providers, Redis quotas). These
   are operational concerns we degrade gracefully against, not
   vulnerabilities.
 - Issues in EDR vendor APIs that Vyrox calls into. Report those to
@@ -92,8 +92,7 @@ shortest reasonable embargo.
 3. HMAC verification on the raw bytes, before any parse, in constant
    time.
 4. No path from LLM output or worker logic to a containment call. Only
-   a human approval action reaches the proxy (today via the Discord bot's
-   approval handler; the operational console is the surface as it lands).
+   a human approval action in the operational console reaches the proxy.
 5. No global execute switch in the proxy. It always dispatches to the
    tenant's configured EDR connector; safety comes from human approval
    (rule 4) and connector configuration. A demo tenant points at a

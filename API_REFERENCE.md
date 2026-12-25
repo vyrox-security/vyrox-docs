@@ -14,12 +14,6 @@ endpoints across three services:
 | Rust proxy | GET | `/audit/export?tenant_id={id}` | HMAC over `tenant_id:timestamp` |
 | Rust proxy | GET | `/health` | none |
 
-The Discord bot exposes `/interactions` and `/webhook`. Those are not
-documented here because they speak the Discord protocol (Ed25519) or
-are internal-only (worker to bot, HMAC signed). If you need to call
-into the bot, you are inside the Vyrox monorepo and there is no public
-contract.
-
 ## Authentication primitives
 
 ### HMAC-SHA256 over a request body
@@ -336,7 +330,7 @@ Body:
 | `alert_id` | string | The alert that triggered the action. |
 | `action_type` | enum | `HOST_ISOLATION`, `PROCESS_KILL`, or `NETWORK_QUARANTINE`. |
 | `host` | string | Vendor-specific host identifier. CrowdStrike uses device IDs. |
-| `approved_by` | string | Identifier of the human who approved the action (console user, or notifier username such as the Discord bot's). |
+| `approved_by` | string | Identifier of the human who approved the action (the console user). |
 | `approved_at` | int | Unix epoch seconds. Must fall in the replay window. |
 | `simulated` | bool | Optional, default `false`. Honesty label from the tenant's `is_demo` flag: the action targets a demo or mock fleet. Recorded in the audit entry and echoed in the response. It does not change what the proxy does. |
 | `edr_credentials` | object | Optional. The tenant's EDR connector: `provider` (`crowdstrike` or `sentinelone`), `api_key`, `api_secret`, and an optional `base_url` (a demo tenant's points at the bundled mock EDR). Without usable credentials the proxy falls back to its `EDR_PROVIDER` setting, `noop` by default, which calls nothing. Never logged. |

@@ -16,7 +16,7 @@ the open path only.
 - `bash`, `openssl`, `curl`. Standard on macOS and most Linuxes.
 - About a hundred megabytes of disk for the Rust build cache.
 
-You do not need Python, Node, Docker, or a Discord account.
+You do not need Python, Node, or Docker.
 
 ## Step 1: Clone the open components
 
@@ -132,7 +132,7 @@ cd ../vyrox-simulator
 ```
 
 If you have a private vyrox stack running (worker plus ingestion plus
-the bot), point the simulator at it:
+the console), point the simulator at it:
 
 ```bash
 VYROX_URL=http://localhost:8001/webhook \
@@ -192,8 +192,9 @@ the logs but no audit entry, that is the reason.
 
 ## What is not in the open path
 
-The full Vyrox stack contains four more processes: ingestion, worker,
-Discord bot, and the heuristics engine. Those live in private
+The full Vyrox stack contains four more pieces: ingestion, the worker,
+the console (its API plus the operator and admin web apps), and the
+heuristics engine. Those live in private
 repositories. The pipeline shape is documented in
 [`ARCHITECTURE.md`](ARCHITECTURE.md) so a reader can understand the
 whole system; the implementations are not public.

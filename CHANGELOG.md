@@ -13,3 +13,4 @@ The first release on the v0.1.0 version line, which every Vyrox repo now shares.
 - Architecture, API reference, threat model and the audit-log (hash chain) specification.
 - The EDR adapter guide, quickstart, deploy notes and contributor guides.
 - The public roadmap and devlog, updated for v0.1.0 and the next milestone, v0.1.1 (Endpoint Protection).
+- The docs describe the web console as the only surface in v0.1.0 (Discord removed; Slack and email notify and link back to the console) and the move to a desktop app in v0.1.1.

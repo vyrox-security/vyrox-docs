@@ -35,7 +35,7 @@ Commit messages: Conventional Commits.
 ```
 feat(adapters): add acme webhook adapter
 fix(proxy): release nonce claim on audit-write failure
-docs(threat-model): document A8 worker-to-bot HMAC
+docs(threat-model): document A8 notification channels
 
 Multi-line bodies are welcome. Wrap at 72.
 ```
