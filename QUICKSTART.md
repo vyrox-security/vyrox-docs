@@ -41,23 +41,34 @@ First build pulls the dependency tree (about ninety crates). Future
 builds are quick. The final binary is at
 `target/debug/vyrox-proxy`.
 
-## Step 3: Run the proxy with DRY_RUN
+## Step 3: Run the proxy locally
 
-The proxy refuses to start without a HMAC secret. Generate one for
+The proxy always dispatches an approved action to an EDR connector;
+there is no switch that turns dispatch off. When a request carries no
+per-tenant EDR credentials, the proxy uses its `EDR_PROVIDER`
+fallback, which defaults to `noop`. The noop provider logs the action
+it would have taken and calls no EDR API. That is what keeps this run
+on your machine.
+
+The proxy refuses to start without a signing secret. Generate one for
 local use only; do not reuse it anywhere else.
 
 ```bash
-export VYROX_HMAC_SECRET=$(openssl rand -hex 32)
-export AUDIT_LOG_PATH=./local-audit
-export DRY_RUN=true
+export VYROX_PROXY_SECRET=$(openssl rand -hex 32)
+export AUDIT_LOG_PATH=./local-audit.jsonl
 export BIND_ADDR=127.0.0.1:3000
+export VYROX_PROXY_ALLOW_EPHEMERAL_NONCE=1
+export RUST_LOG=info
 
-mkdir -p "$AUDIT_LOG_PATH"
 ./target/debug/vyrox-proxy
 ```
 
-The proxy listens on `127.0.0.1:3000`. `DRY_RUN=true` is the default
-so even if you forget to set it, the proxy will not call any EDR API.
+The proxy listens on `127.0.0.1:3000`. `EDR_PROVIDER` is unset, so
+the boot log shows `EDR provider: noop (no real actions will be
+taken)`. `VYROX_PROXY_ALLOW_EPHEMERAL_NONCE=1` accepts an in-memory
+replay store because there is no Redis here; without it (or a
+`REDIS_URL`) the proxy refuses to start. `RUST_LOG=info` makes the
+boot and dispatch logs visible.
 
 Check it is alive in another shell:
 
@@ -72,10 +83,10 @@ The proxy accepts `POST /execute` with an HMAC-SHA256 signed body.
 Smallest valid request:
 
 ```bash
-SECRET="$VYROX_HMAC_SECRET"
+SECRET="$VYROX_PROXY_SECRET"
 TS=$(date +%s)
 BODY=$(cat <<EOF
-{"request_id":"$(uuidgen | tr A-Z a-z)","tenant_id":"local-test","alert_id":"alt-1","action_type":"HOST_ISOLATION","host":"workstation-01","approved_by":"local-test","approved_at":$TS}
+{"request_id":"$(uuidgen | tr A-Z a-z)","tenant_id":"local-test","alert_id":"alt-1","action_type":"HOST_ISOLATION","host":"workstation-01","approved_by":"local-test","approved_at":$TS,"simulated":true}
 EOF
 )
 SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.*= //')"
@@ -84,20 +95,25 @@ curl -s -X POST http://127.0.0.1:3000/execute \
   -H "Content-Type: application/json" \
   -H "X-Vyrox-Signature: $SIG" \
   --data-binary "$BODY"
-# {"status":"dry_run","dry_run":true}
+# {"status":"executed","simulated":true}
 ```
 
 The proxy verifies your signature, writes an audit entry, then
-short-circuits because `DRY_RUN=true`. Look at the audit file:
+dispatches. The body has no `edr_credentials`, so the noop fallback
+handles it: the proxy log shows `noop EDR: would dispatch` and no EDR
+API is called. `"simulated":true` is an honesty label saying the
+action targets a demo or test fleet. The proxy records it and echoes
+it back, but it does not change what the proxy does. In the full
+stack a demo tenant gets the same label and its credentials point at
+a bundled mock EDR, which lives in the private repositories.
+
+Look at the audit file:
 
 ```bash
-ls local-audit/
-# audit-2026-05-23.jsonl
-
-cat local-audit/audit-*.jsonl
+cat local-audit.jsonl
 ```
 
-You will see one JSONL entry with `dry_run: true`, a `hash`, and a
+You will see one JSONL entry with `simulated: true`, a `hash`, and a
 `previous_hash` of sixty four zeros (the genesis sentinel). The
 format spec is in [`AUDIT_CHAIN.md`](AUDIT_CHAIN.md).
 
@@ -161,8 +177,10 @@ Your timestamp is outside the thirty second replay window. Refresh
 
 ### Proxy refuses to start
 
-The proxy panics on boot if `VYROX_HMAC_SECRET` is unset. Set it
-before launch. The proxy also panics if you set one of
+The proxy panics on boot if neither `VYROX_PROXY_SECRET` nor
+`VYROX_HMAC_SECRET` is set, or if no `REDIS_URL` is set and
+`VYROX_PROXY_ALLOW_EPHEMERAL_NONCE` is not either. Set them before
+launch. The proxy also panics if you set one of
 `TLS_CERT_PATH` and `TLS_KEY_PATH` but not the other; either set both
 (for TLS) or neither (for plain HTTP behind a reverse proxy).
 

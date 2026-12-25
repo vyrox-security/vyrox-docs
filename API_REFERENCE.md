@@ -338,20 +338,26 @@ Body:
 | `host` | string | Vendor-specific host identifier. CrowdStrike uses device IDs. |
 | `approved_by` | string | Identifier of the human who approved the action (console user, or notifier username such as the Discord bot's). |
 | `approved_at` | int | Unix epoch seconds. Must fall in the replay window. |
+| `simulated` | bool | Optional, default `false`. Honesty label from the tenant's `is_demo` flag: the action targets a demo or mock fleet. Recorded in the audit entry and echoed in the response. It does not change what the proxy does. |
+| `edr_credentials` | object | Optional. The tenant's EDR connector: `provider` (`crowdstrike` or `sentinelone`), `api_key`, `api_secret`, and an optional `base_url` (a demo tenant's points at the bundled mock EDR). Without usable credentials the proxy falls back to its `EDR_PROVIDER` setting, `noop` by default, which calls nothing. Never logged. |
 
 Responses:
 
 ```json
-{ "status": "executed", "dry_run": false }
-{ "status": "dry_run",  "dry_run": true  }
-{ "status": "replayed", "dry_run": false }
+{ "status": "executed", "simulated": false }
+{ "status": "executed", "simulated": true  }
+{ "status": "replayed", "simulated": false }
 ```
 
 | Status | Meaning |
 |---|---|
-| `executed` | The EDR vendor returned success. |
-| `dry_run` | `DRY_RUN=true` was in effect; the EDR API was not called. |
+| `executed` | The tenant's configured EDR connector returned success. |
 | `replayed` | The same `request_id` was already executed; the cached response is returned without calling the EDR again. |
+
+`simulated` echoes the signed request flag. `true` means the action
+targeted a demo or mock fleet; it does not mean the EDR call was
+skipped. The proxy always dispatches, and the same value is recorded
+in the audit entry.
 
 Error codes:
 
@@ -392,7 +398,7 @@ Response:
     "action_type": "HOST_ISOLATION",
     "host": "workstation-01",
     "approved_by": "jane.smith#1234",
-    "dry_run": false,
+    "simulated": false,
     "previous_hash": "0000...0000",
     "hash": "e3b0c4..."
   }

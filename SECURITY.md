@@ -94,7 +94,13 @@ shortest reasonable embargo.
 4. No path from LLM output or worker logic to a containment call. Only
    a human approval action reaches the proxy (today via the Discord bot's
    approval handler; the operational console is the surface as it lands).
-5. `DRY_RUN=true` by default in the proxy. Production opts in.
+5. No global execute switch in the proxy. It always dispatches to the
+   tenant's configured EDR connector; safety comes from human approval
+   (rule 4) and connector configuration. A demo tenant points at a
+   bundled mock EDR and its actions are recorded with `simulated=true`,
+   a label that does not change behaviour. A real tenant whose stored
+   credential is empty, corrupt, or names an unsupported vendor fails
+   closed.
 6. LLM output passes Pydantic validation before any field is read.
 
 The threat model in [`THREAT_MODEL.md`](THREAT_MODEL.md) lists the

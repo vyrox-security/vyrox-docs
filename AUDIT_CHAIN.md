@@ -47,7 +47,7 @@ contrast, is order-dependent and uses canonical JSON. See
   "action_type": "HOST_ISOLATION",
   "host": "workstation-01",
   "approved_by": "jane.smith#1234",
-  "dry_run": false,
+  "simulated": false,
   "previous_hash": "0000000000000000000000000000000000000000000000000000000000000000",
   "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 }
@@ -60,7 +60,7 @@ contrast, is order-dependent and uses canonical JSON. See
 | `action_type` | string | One of `HOST_ISOLATION`, `PROCESS_KILL`, `NETWORK_QUARANTINE`. Stored as `Debug` format of the Rust enum. |
 | `host` | string | Vendor-side host identifier. Opaque to the audit log. |
 | `approved_by` | string | Identifier of the human who approved the action: a console user, or a notifier username such as the Discord bot's (including discriminator). |
-| `dry_run` | bool | `true` when `DRY_RUN` was active and no real EDR call was made. |
+| `simulated` | bool | Honesty label set from the tenant's `is_demo` flag and carried in the signed request. `true` means the action targeted a demo or mock fleet (a demo tenant's credentials point at the bundled mock EDR). It records what was targeted, not whether the call ran: the proxy makes the EDR call either way. |
 | `previous_hash` | string | 64 lowercase hex characters. Genesis sentinel for the first entry of the very first file. |
 | `hash` | string | 64 lowercase hex characters. SHA-256 of `previous_hash || "|" || canonical_json(payload)`. See below. |
 
@@ -108,7 +108,7 @@ field. The order is alphabetical by key. Whitespace is absent. The
 canonical form for the example above is:
 
 ```
-{"action_type":"HOST_ISOLATION","approved_by":"jane.smith#1234","dry_run":false,"host":"workstation-01","previous_hash":"0000...0000","tenant_id":"acme-corp","timestamp":1700000000}
+{"action_type":"HOST_ISOLATION","approved_by":"jane.smith#1234","host":"workstation-01","previous_hash":"0000...0000","simulated":false,"tenant_id":"acme-corp","timestamp":1700000000}
 ```
 
 The hash is:
