@@ -63,20 +63,19 @@ sixteen blocker items that all shipped between 2026-05-21 and
   first and falls back to the legacy REST-style Redis variables. The
   worker refuses to start with no Redis URL.
 
-## In flight: the v0.2.0 milestone
+## Shipped in v0.1.0 (2026-12-25)
 
-The next minor release across the public repos is `0.2.0`, and it is a
-single coherent milestone: Vyrox closes the loop and proves it. Committed
-scope, in build order:
+v0.1.0 is the first release on the version line every Vyrox repo now
+shares. It is a single coherent milestone: Vyrox closes the loop and
+proves it. What shipped, in the order it was built:
 
 - **Per-client evidence packs.** A generator over the existing SHA-256
   hash-chained audit log: for any tenant and date range, a report of every
   alert, verdict, approver, action, and result, with the hash links that
-  prove the record was not altered. Secret redaction is a blocking
-  requirement before any pack output. Quiet periods render as positive
-  proof ("0 incidents, N alerts auto-closed benign, chain verified"),
-  not empty tables. Packs carry a `format_version` from day one and a
-  signature over the chain head (public key at
+  prove the record was not altered. Secret redaction runs before any pack
+  output. Quiet periods render as positive proof ("0 incidents, N alerts
+  auto-closed benign, chain verified"), not empty tables. Packs carry a
+  `format_version` and a signature over the chain head (public key at
   `vyrox.dev/.well-known/`).
 - **Bundled offline verifier.** Each pack ships with a single-file
   open-source script that re-hashes the chain and checks the signature
@@ -86,8 +85,7 @@ scope, in build order:
   reference in `AUDIT_CHAIN.md` remains the spec.)
 - **Real rollback.** Inverse actions on the proxy (un-isolate host,
   restore network) on the same HMAC + audit + rate-limit path as
-  `/execute`. A failed rollback pages a human; it is never silent. This
-  is the proxy's own `0.2.0`.
+  `/execute`. A failed rollback pages a human; it is never silent.
 - **Postgres + org/tenant model + RBAC.** With a chain continuity check:
   the SQLite-era audit chain must verify end-to-end after migration.
 - **Autonomy policy layer, default human approval.** A per-tenant,
@@ -97,29 +95,46 @@ scope, in build order:
   input ever executes without a human.
 - **Operational console.** A web interface: cross-tenant work queue,
   decision view with the explainable rationale, per-tenant autonomy
-  controls, evidence export, audit search. Discord becomes one of
-  several notifiers (Slack and email follow) rather than the only
+  controls, evidence export, audit search. Discord is now one of
+  several notifiers (alongside Slack and email) rather than the only
   surface.
+- **Glass redesign.** The console, the admin app, and the landing page
+  at vyrox.dev were rebuilt in a new glass visual design for this
+  release.
 
-Other in-flight items that touch public contracts:
+Items from the old in-flight list that touch public contracts, and
+where they landed:
 
-- **Postgres migration before tenant twenty five.** SQLite write
-  contention is the binding constraint at scale. The schema is
-  already SQLModel-compatible so the migration is a SQL dump plus a
-  connection string change.
-- **Streaming `/audit/export`.** Current endpoint reads the full log
-  into memory. Fine for pilot scale; needs to be a streaming JSONL
-  response for SaaS scale.
-- **Per-tenant secret encryption at rest.** The
-  `tenant_credentials.webhook_secret_encrypted` column stores raw
-  bytes during the pilot. Encryption module ships before the first
-  production payment.
-- **Concurrent per-tenant triage.** The worker polls tenants
-  sequentially. A slow triage on tenant A blocks tenants B through
-  J. Move to `asyncio.gather` with bounded concurrency.
-- **Retry runner wired into worker startup.** The retry-queue
-  background task exists but the worker entrypoint does not invoke
-  it. The queue accumulates without draining.
+- **Postgres migration.** Shipped. Postgres is the only runtime
+  database; SQLite write contention is no longer the constraint.
+- **Per-tenant secret encryption at rest.** Shipped. Tenant
+  credentials are sealed with AES-256-GCM and the module fails closed.
+- **Concurrent per-tenant triage.** Shipped. The worker processes
+  tenants in parallel with bounded concurrency, so a slow triage on
+  one tenant no longer blocks the rest.
+- **Retry runner wired into worker startup.** Shipped. The notification
+  retry queue drains in the background.
+- **Streaming `/audit/export`.** Partly done. The proxy now streams the
+  log from disk and keeps only the requesting tenant's entries, but the
+  response is still one JSON array. Pagination or per-tenant shards
+  come as pack volume grows.
+
+## Next: v0.1.1, Endpoint Protection
+
+The next release is v0.1.1, and it is the Endpoint Protection
+milestone: Vyrox starts working on the endpoint itself, for clients
+that do not run an EDR. Committed scope:
+
+- **Wazuh support.** Endpoint telemetry and response through the
+  unmodified Wazuh agent. Every response action still goes through
+  human approval and the Rust proxy, with an inverse for rollback.
+- **Device registry.** One record per enrolled device, per tenant.
+- **Devices pages** in the console.
+- **Desktop app** wrapping the console.
+- **Vyrox agent.**
+
+v0.1.1 gets its own plan. Items move into "Shipped" here when the code
+is in `main` with tests.
 
 ## Planned, not started
 
@@ -129,7 +144,7 @@ Public-facing items only. The internal product roadmap covers more.
   audit entries, and statistics outside the operational console. OAuth2
   client credentials per tenant. Prerequisite for MSP integrations.
 - **Standalone verifier package.** The bundled per-pack verify script
-  (v0.2.0, above) extracted into a pip-installable package with a
+  (shipped in v0.1.0, above) extracted into a pip-installable package with a
   published pack schema and an explicit compatibility policy. A static
   binary build may follow.
 - **EU data region.** Per-tenant `data_region` flag. Ingestion
@@ -176,16 +191,17 @@ contract a new adapter must follow is in [`ADAPTERS.md`](ADAPTERS.md).
 
 ## Versioning and release cadence
 
-The four public repos follow semver. Today everything is `0.1.x`; the
-committed scope above ships as the `0.2.0` milestone. The audit log
-format gets its explicit `schema_version` field as part of that
-milestone (the evidence pack's `format_version` requirement), before
-anything bumps to `0.2.x`. The HMAC signing format and the public
-webhook URL shape will not change between `0.x` releases without a
-deprecation notice in the relevant repo's `CHANGELOG.md` at least
-thirty days ahead. (The private core repo versions independently and
-is already past `1.x`; its release for this milestone maps to product
-`0.2.0`.)
+Every Vyrox repo, public and private, shares one semver line. The
+line restarted at `0.1.0` on 2026-12-25, and the next release is
+`0.1.1`. Older tags from before the restart (the `1.x` tags and the
+May 2026 `0.1.0` in the proxy and simulator) were retired; each
+repo's `CHANGELOG.md` keeps that history under "Pre-0.1.0 history".
+The evidence pack already carries its `format_version`; the audit log
+line format gets its explicit `schema_version` field before anything
+bumps to `0.2.x`. The HMAC signing format and the public webhook URL
+shape will not change between `0.x` releases without a deprecation
+notice in the relevant repo's `CHANGELOG.md` at least thirty days
+ahead.
 
 Patch releases happen as needed. Minor releases happen when a
 meaningful feature lands. Major releases are reserved for breaking
@@ -200,7 +216,7 @@ A short list, kept honest, of capabilities we do not plan to build.
   SIEM.
 - A managed SOC service with humans. We are a software platform. We
   point customers at MSSPs for the human SOC layer.
-- A SOAR playbook builder. The autonomy policy layer (v0.2.0) is a
+- A SOAR playbook builder. The autonomy policy layer (v0.1.0) is a
   small, testable decision function with a per-tenant dial, not a
   general workflow engine. Customers who want arbitrary playbooks
   have SOAR products.

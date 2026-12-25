@@ -3,6 +3,33 @@
 what we're building, day by day. honest engineering notes, newest on top.
 not marketing, just what actually shipped.
 
+## 2026-12-25
+
+cut v0.1.0. every repo, same tag, same day.
+
+a note on the number, because it went backwards. until now each repo kept its own
+semver line, so the core had drifted to 1.2.0 while the proxy, the console and the
+rest sat at 1.0.0, and the proxy and simulator still had a 0.1.0 from may. too many
+numbers for one product. so we restarted: one version line, shared by every repo,
+starting at 0.1.0 today. the old tags are gone. the history isn't, it's in each
+repo's CHANGELOG under "pre-0.1.0 history".
+
+what's in it is everything the v0.2.0 build was working toward: evidence packs with
+the bundled offline verifier, real rollback, postgres with the org and tenant model,
+the autonomy layer that still defaults to a human approving every containment, and
+the operational console. on top of that, the console, the admin app and the landing
+page got a glass redesign.
+
+gates at the release check: 1,097 python tests passing at 93% coverage, mypy
+--strict clean, pip-audit clean, 73 heuristics tests, and the rust proxy's fmt,
+clippy and tests green. the console and the site get re-run on the redesigned code
+before they're tagged.
+
+next is v0.1.1, and it's endpoint protection: wazuh support, a device registry,
+devices pages in the console, a desktop app, and the vyrox agent. that's the first
+time vyrox works on the endpoint itself instead of acting through an EDR the
+customer already runs. it gets its own plan.
+
 ## 2026-06-12
 
 big day. closed the whole code-gap audit (53 findings, the 7-agent read from

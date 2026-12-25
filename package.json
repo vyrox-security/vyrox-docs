@@ -1,6 +1,6 @@
 {
   "name": "vyrox-docs",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Vyrox Security engineering documentation site, built with mdBook",
   "private": true,
   "scripts": {

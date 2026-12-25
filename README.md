@@ -56,11 +56,12 @@ Pipeline in five steps:
    to the tenant's configured EDR connector (a demo tenant runs against a
    bundled mock EDR, with the action tagged `simulated`).
 
-In active development (see [`ROADMAP.md`](ROADMAP.md)): per-client evidence
-packs built on the audit chain (scrubbed, signed, verifiable with a bundled
-open-source script), real rollback for containment actions, and a
-per-tenant autonomy policy layer that defaults to human approval. None of
-these change the six rules below.
+Shipped in `v0.1.0` on 2026-12-25 (see [`ROADMAP.md`](ROADMAP.md)):
+per-client evidence packs built on the audit chain (scrubbed, signed,
+verifiable with a bundled open-source script), real rollback for
+containment actions, a per-tenant autonomy policy layer that defaults to
+human approval, and the operational console. The next release, `v0.1.1`,
+is Endpoint Protection. None of these change the six rules below.
 
 Six rules hold across the whole pipeline. They are documented in
 [`ARCHITECTURE.md`](ARCHITECTURE.md#critical-rules) and enforced by tests.
@@ -126,12 +127,12 @@ Read in this order if you are new:
 
 ## Status
 
-Alpha. The pipeline is wired end to end and runs against synthetic alerts
-in CI on every push. Ten pilot integrations are the next milestone. The
+Alpha, released as `v0.1.0` on 2026-12-25. The pipeline is wired end to
+end and runs against synthetic alerts in CI on every push. Ten pilot integrations are the next milestone. The
 two recent audits in `todo.md` (a private file) drove the P0 fixes and
-the P0.5 follow-ups already merged. Test counts at the moment of writing
-this README: 89 Python tests, 17 Rust tests, lints clean across the
-workspace.
+the P0.5 follow-ups already merged. Test counts at the `v0.1.0` release
+check: 1,097 Python tests passing in the core, the Rust proxy suite
+passing, lints clean across the workspace.
 
 What "alpha" means in practice:
 
